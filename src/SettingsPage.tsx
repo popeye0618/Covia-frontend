@@ -1,22 +1,33 @@
 import { useState } from 'react'
-import { field, get, go, message, send, useRemote } from './api'
+import { field, get, message, send, useRemote } from './api'
 import { dateTime } from './format'
 import { Loading, ThinBand } from './TopBar'
 import { Portrait } from './scene'
 import { Field, Notice, PolicyFields, readPolicy, RoleBadge, useEditor } from './ui'
 import { actions, scopes, type Action, type Member, type RemovedMember, type Study } from './types'
 
-export function SettingsPage({ id, user }: { id: number; user: number }) {
+export function SettingsPage({
+  id,
+  user,
+  leave,
+}: {
+  id: number
+  user: number
+  leave: () => Promise<void>
+}) {
   const path = '/studies/' + id
   const { data, error, refresh } = useRemote(async () => {
     const [study, members] = await Promise.all([
       get<Study>(path),
       get<Member[]>(path + '/members'),
     ])
+    // 종료 후에는 allowedActions가 비어도 강퇴 목록은 기존 권한으로 읽을 수 있다.
     const removal =
       study.status === 'ACTIVE'
         ? study.allowedActions.includes('REMOVE_STUDY_MEMBER')
-        : study.myRole === 'LEADER'
+        : study.myRole === 'LEADER' ||
+          (study.myRole === 'OPERATOR' &&
+            study.permissions.REMOVE_STUDY_MEMBER === 'LEADER_AND_OPERATORS')
     const removed = removal ? await get<RemovedMember[]>(path + '/removed-members') : undefined
     return { study, members, removed }
   })
@@ -313,10 +324,7 @@ export function SettingsPage({ id, user }: { id: number; user: number }) {
                     '스터디 나가기',
                     '나가기',
                     '나가면 이 스터디의 회차와 자료에 접근할 수 없습니다.',
-                    async () => {
-                      await send(path + '/members/me', 'DELETE')
-                      go('/studies')
-                    },
+                    leave,
                   )
                 }
               >

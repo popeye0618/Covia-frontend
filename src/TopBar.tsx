@@ -168,6 +168,31 @@ export function ThinBand({
   )
 }
 
+export function StudyUnavailable() {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    heading.current?.focus()
+  }, [])
+  return (
+    <>
+      <div className="night">
+        <TopBar />
+      </div>
+      <main className="page">
+        <div className="page-head">
+          <h1 ref={heading} tabIndex={-1}>
+            참여 중인 스터디가 아니에요
+          </h1>
+          <p className="sub">
+            스터디에서 나갔거나 강퇴되었을 수 있어요. 다시 참여하려면 새 초대가 필요해요.
+          </p>
+        </div>
+        <Back to="/studies">내 스터디</Back>
+      </main>
+    </>
+  )
+}
+
 export function Loading({ error, refresh }: { error: string; refresh: () => void }) {
   return (
     <>

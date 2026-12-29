@@ -2,8 +2,15 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { get, go, message, send, ApiError } from './api'
 import { DialogHost, Notice } from './ui'
-import { captureInviteLink, inviteToken, parseRoute, pendingCode, type Route } from './routes'
-import { AccountContext } from './TopBar'
+import {
+  captureInviteLink,
+  inviteToken,
+  parseRoute,
+  pendingCode,
+  studyPath,
+  type Route,
+} from './routes'
+import { AccountContext, StudyUnavailable } from './TopBar'
 import { Guest, Login } from './AuthPages'
 import { JoinPage } from './JoinPage'
 import { StudiesPage } from './StudiesPage'
@@ -19,33 +26,48 @@ import './styles.css'
 
 captureInviteLink()
 
-function Screen({
-  route,
-  user,
-  switchAccount,
-}: {
-  route: Route
-  user: number
-  switchAccount: () => Promise<void>
-}) {
-  switch (route.name) {
-    case 'join':
-      return <JoinPage code={route.code} byEmail={route.byEmail} switchAccount={switchAccount} />
-    case 'home':
-      return <StudyHome id={route.studyId} user={user} />
-    case 'sessions':
-      return <SessionsPage id={route.studyId} />
-    case 'newSession':
-      return <NewSessionPage id={route.studyId} user={user} />
-    case 'session':
-      return <SessionPage studyId={route.studyId} sessionId={route.sessionId} user={user} />
-    case 'invites':
-      return <InvitePage id={route.studyId} />
-    case 'settings':
-      return <SettingsPage id={route.studyId} user={user} />
-    default:
-      return <StudiesPage />
+type StudyRoute = Extract<Route, { studyId: number }>
+
+function StudyScreen({ route, user }: { route: StudyRoute; user: number }) {
+  const id = route.studyId
+  const [unavailable, setUnavailable] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  useEffect(() => {
+    const denied = (event: Event) => {
+      if (!(event instanceof CustomEvent) || event.detail !== id) return
+      // hashchange로 화면이 교체되기 전에 이전 응답이 도착할 수도 있다.
+      const current = parseRoute(window.location.hash)
+      if ('studyId' in current && current.studyId === id) setUnavailable(true)
+    }
+    window.addEventListener('covia-study-unavailable', denied)
+    return () => window.removeEventListener('covia-study-unavailable', denied)
+  }, [id])
+
+  // 나가기 도중 먼저 도착한 접근 거절은 나가기가 실패했을 때만 보여 준다.
+  async function leave() {
+    setLeaving(true)
+    try {
+      await send(studyPath(id) + '/members/me', 'DELETE')
+      go('/studies')
+    } catch (e) {
+      setLeaving(false)
+      throw e
+    }
   }
+
+  if (unavailable && !leaving) return <StudyUnavailable />
+  return (
+    <DialogHost>
+      {route.name === 'home' && <StudyHome id={id} user={user} />}
+      {route.name === 'sessions' && <SessionsPage id={id} />}
+      {route.name === 'newSession' && <NewSessionPage id={id} user={user} />}
+      {route.name === 'session' && (
+        <SessionPage studyId={id} sessionId={route.sessionId} user={user} />
+      )}
+      {route.name === 'invites' && <InvitePage id={id} />}
+      {route.name === 'settings' && <SettingsPage id={id} user={user} leave={leave} />}
+    </DialogHost>
+  )
 }
 
 function App() {
@@ -108,13 +130,19 @@ function App() {
   return (
     <AccountContext.Provider value={{ identity, signout }}>
       <Notice error={authError} refresh={auth} />
-      <DialogHost key={hash + identity.accountType}>
-        {guest ? (
-          <Guest id={identity.studyId!} exit={signout} />
-        ) : (
-          <Screen route={route} user={identity.userId} switchAccount={switchAccount} />
-        )}
-      </DialogHost>
+      {!guest && 'studyId' in route ? (
+        <StudyScreen key={hash} route={route} user={identity.userId} />
+      ) : (
+        <DialogHost key={hash + identity.accountType}>
+          {guest ? (
+            <Guest id={identity.studyId!} exit={signout} />
+          ) : route.name === 'join' ? (
+            <JoinPage code={route.code} byEmail={route.byEmail} switchAccount={switchAccount} />
+          ) : (
+            <StudiesPage />
+          )}
+        </DialogHost>
+      )}
     </AccountContext.Provider>
   )
 }
