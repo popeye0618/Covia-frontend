@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { field, message, send } from './api'
-import { Field, Notice, Stage, useEditor } from './ui'
+import { field, send } from './api'
+import { useChecks } from './checks'
+import { Field, Icon, Notice, StateBadge, SummaryBadge, useEditor } from './ui'
 import {
   person,
   states,
@@ -12,6 +13,7 @@ import {
   type Material,
   type Question,
   type Answer,
+  type QuestionState,
 } from './types'
 
 export type PanelProps = {
@@ -27,8 +29,7 @@ const preparing = (p: PanelProps) =>
 const versionUrl = (path: string, version: number) => path + '?version=' + version
 export function CommonPanel(p: PanelProps) {
   const edit = useEditor()
-  const [error, setError] = useState('')
-  const [pendingChecks, setPendingChecks] = useState<Record<number, boolean>>({})
+  const checks = useChecks(p.path, p.refresh)
   const list = p.detail.commonTasks
   const manage = preparing(p) && p.study.allowedActions.includes('SET_COMMON_TASK')
   const resource = p.path + '/common-tasks'
@@ -69,28 +70,21 @@ export function CommonPanel(p: PanelProps) {
       },
     })
   }
-  async function check(t: CommonTask, checked: boolean) {
-    setError('')
-    setPendingChecks((previous) => ({ ...previous, [t.id]: checked }))
-    try {
-      await send(resource + '/' + t.id + '/checks/me', 'PUT', { checked, taskVersion: t.version })
-    } catch (e) {
-      setError(message(e))
-    }
-    await p.refresh()
-    setPendingChecks((previous) => {
-      const next = { ...previous }
-      delete next[t.id]
-      return next
-    })
-  }
   return (
-    <section className="panel">
+    <section className="formsec">
       <div className="section-head">
         <h2>공통 준비</h2>
-        {manage && <button onClick={() => taskForm()}>공통 준비 추가</button>}
+        {manage && (
+          <button className="sm" onClick={() => taskForm()}>
+            <Icon name="plus" />
+            공통 준비 추가
+          </button>
+        )}
       </div>
-      <Notice error={error} />
+      {preparing(p) && (
+        <p className="desc">모임 전에 모두가 해 올 일이에요. 체크는 바로 저장되고 멤버에게 보여요.</p>
+      )}
+      <Notice error={checks.error} />
       {!list.length && <p className="muted">준비 항목 없음</p>}
       {list.length > 0 && (
         <div className="readiness">
@@ -117,16 +111,17 @@ export function CommonPanel(p: PanelProps) {
             <label className="check">
               <input
                 type="checkbox"
-                checked={pendingChecks[t.id] ?? t.checkedBy.includes(p.user)}
-                disabled={!preparing(p) || t.id in pendingChecks}
-                onChange={(e) => void check(t, e.target.checked)}
+                checked={checks.checked(t, p.user)}
+                disabled={!preparing(p) || t.id in checks.pending}
+                onChange={(e) => void checks.check(t, e.target.checked)}
               />
               {t.content}
             </label>
             {manage && (
               <div className="actions">
-                <button onClick={() => taskForm(t)}>수정</button>
+                <button className="sm" onClick={() => taskForm(t)}>수정</button>
                 <button
+                  className="sm"
                   onClick={() =>
                     edit({
                       title: '공통 준비 삭제',
@@ -200,10 +195,15 @@ export function PersonalPanel(p: PanelProps) {
     })
   }
   return (
-    <section className="panel">
+    <section className="formsec">
       <div className="section-head">
         <h2>개인 준비</h2>
-        {preparing(p) && <button onClick={() => form()}>개인 준비 추가</button>}
+        {preparing(p) && (
+          <button className="sm" onClick={() => form()}>
+            <Icon name="plus" />
+            개인 준비 추가
+          </button>
+        )}
       </div>
       {!p.detail.personalTasks.length && <p className="muted">등록된 개인 준비가 없습니다.</p>}
       {p.detail.personalTasks.map((t) => (
@@ -215,8 +215,9 @@ export function PersonalPanel(p: PanelProps) {
           </p>
           {preparing(p) && t.ownerId === p.user && (
             <div className="actions">
-              <button onClick={() => form(t)}>수정</button>
+              <button className="sm" onClick={() => form(t)}>수정</button>
               <button
+                className="sm"
                 onClick={() =>
                   edit({
                     title: '개인 준비 삭제',
@@ -298,13 +299,17 @@ export function Materials(p: PanelProps & { taskId?: number }) {
   }
   const Tag = isTask ? 'div' : 'section'
   return (
-    <Tag className={isTask ? 'task-materials' : 'panel'}>
+    <Tag className={isTask ? 'task-materials' : 'formsec'}>
       <div className="section-head">
         {isTask ? <small>항목 자료</small> : <h2>회차 공용 자료</h2>}
         {manage && (
           <div className="actions">
-            <button onClick={() => link()}>링크 추가</button>
-            <button onClick={() => upload()}>파일 첨부</button>
+            <button className="sm" onClick={() => link()}>
+              링크 추가
+            </button>
+            <button className="sm" onClick={() => upload()}>
+              파일 첨부
+            </button>
           </div>
         )}
       </div>
@@ -323,10 +328,11 @@ export function Materials(p: PanelProps & { taskId?: number }) {
           </small>
           {manage && (
             <div className="actions">
-              <button onClick={() => (m.url ? link(m) : upload(m))}>
+              <button className="sm" onClick={() => (m.url ? link(m) : upload(m))}>
                 {m.url ? '수정' : '교체'}
               </button>
               <button
+                className="sm"
                 onClick={() =>
                   edit({
                     title: '자료 삭제',
@@ -352,6 +358,7 @@ export function Materials(p: PanelProps & { taskId?: number }) {
 
 export function Questions(p: PanelProps) {
   const edit = useEditor()
+  const [filter, setFilter] = useState<QuestionState | 'ALL'>('ALL')
   const canWrite = p.study.status === 'ACTIVE' && p.detail.session.status !== 'IN_PROGRESS'
   const root = p.path + '/questions'
   function question(q?: Question) {
@@ -362,6 +369,7 @@ export function Questions(p: PanelProps) {
           <Field label="질문 내용" name="content" multiline max={4000} value={q?.content} />
           {q && (
             <>
+              <p className="small muted">상태와 답변 요약은 질문을 쓴 사람이 정리해요.</p>
               <label>
                 질문 상태
                 <select name="state" defaultValue={q.state}>
@@ -409,27 +417,66 @@ export function Questions(p: PanelProps) {
       },
     })
   }
+  const count = (state: QuestionState) =>
+    p.detail.questions.filter((q) => q.state === state).length
+  const list = p.detail.questions.filter((q) => filter === 'ALL' || q.state === filter)
   return (
-    <section className="panel">
+    <section className="formsec">
       <div className="section-head">
         <h2>질문과 답변</h2>
-        {canWrite && <button onClick={() => question()}>질문 등록</button>}
+        {canWrite && (
+          <button className="sm" onClick={() => question()}>
+            <Icon name="plus" />
+            질문 등록
+          </button>
+        )}
       </div>
-      {!p.detail.questions.length && <p className="muted">등록된 질문이 없습니다.</p>}
-      {p.detail.questions.map((q) => (
-        <article className="entry" key={q.id}>
-          <Stage>{states[q.state]}</Stage>
+      {p.detail.session.status === 'IN_PROGRESS' && (
+        <p className="desc">
+          진행 중에는 읽기만 할 수 있어요. 답변은 종료한 뒤 회차 기록에서 써요.
+        </p>
+      )}
+      {p.detail.questions.length > 0 && (
+        <div className="chips" role="group" aria-label="질문 걸러 보기">
+          {(['ALL', 'PENDING', 'RESOLVED', 'ON_HOLD'] as const).map((key) => (
+            <button
+              key={key}
+              className="chip"
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
+            >
+              {key === 'ALL' ? '전체' : states[key]}
+              <span className="n">{key === 'ALL' ? p.detail.questions.length : count(key)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {!list.length && (
+        <p className="muted">
+          {p.detail.questions.length ? '이 상태의 질문이 없어요.' : '등록된 질문이 없습니다.'}
+        </p>
+      )}
+      {list.map((q) => (
+        <article className="qa" key={q.id}>
+          <div className="row wrap">
+            <StateBadge state={q.state} />
+            <SummaryBadge summary={q.summary} />
+          </div>
           <h3>{q.content}</h3>
-          <small>{person(p.members, q.authorId)}</small>
-          {q.summary && <p>답변 요약 · {q.summary}</p>}
+          <p className="tiny muted">{person(p.members, q.authorId)}</p>
+          {q.summary && <p className="summary">답변 요약 · {q.summary}</p>}
           {q.answers.map((a) => (
-            <div className="answer" key={a.id}>
-              <p>{a.content}</p>
-              <small>{person(p.members, a.authorId)}</small>
+            <div className="ans" key={a.id}>
+              <p>
+                <strong>{person(p.members, a.authorId)}</strong> <span>{a.content}</span>
+              </p>
               {canWrite && a.authorId === p.user && (
-                <div className="actions">
-                  <button onClick={() => answer(q, a)}>답변 수정</button>
+                <div className="row wrap">
+                  <button className="sm ghost" onClick={() => answer(q, a)}>
+                    답변 수정
+                  </button>
                   <button
+                    className="sm ghost"
                     onClick={() =>
                       edit({
                         title: '답변 삭제',
@@ -453,9 +500,15 @@ export function Questions(p: PanelProps) {
             </div>
           ))}
           {canWrite && (
-            <div className="actions">
-              {q.authorId === p.user && <button onClick={() => question(q)}>질문 수정</button>}
-              <button onClick={() => answer(q)}>답변 작성</button>
+            <div className="row wrap actions">
+              <button className="sm" onClick={() => answer(q)}>
+                답변 작성
+              </button>
+              {q.authorId === p.user && (
+                <button className="sm ghost" onClick={() => question(q)}>
+                  질문 수정
+                </button>
+              )}
             </div>
           )}
         </article>

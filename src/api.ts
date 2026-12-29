@@ -13,6 +13,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const body = await r.json().catch(() => null)
   if (!r.ok) {
     if (r.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('covia-signout'))
+    if (body?.code === 'STUDY_ERR-001') {
+      const id = path.match(/^\/studies\/(\d+)(?:[/?]|$)/)?.[1]
+      if (id)
+        window.dispatchEvent(new CustomEvent('covia-study-unavailable', { detail: Number(id) }))
+    }
     throw new ApiError(
       r.status,
       body?.message ||
